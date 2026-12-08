@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Firefly</title>
+<meta name="claude:search" content="Firefly is a one-button-free arcade game played with the mouse, finger or arrow keys. You steer a glowing firefly, collect light orbs and dodge drifting shadows. It looks like a dark night scene with soft glows. Similar to a simple dodge-and-collect or survival game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0f1b2d;--ink:#f3ecd8;--glow:#ffd166;--shade:#6c4ab6;--dim:#8fa1bd;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:"Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+#stage{position:absolute;inset:0;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;top:calc(env(safe-area-inset-top,0px) + 14px);left:18px;right:18px;display:flex;justify-content:space-between;font-size:1.1rem;pointer-events:none}
+#hud b{font-size:1.6rem;color:var(--glow)}
+#card{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(15,27,45,.72)}
+#card h1{font-size:clamp(2.4rem,9vw,4.2rem);margin:0 0 8px;color:var(--glow);text-shadow:0 0 28px rgba(255,209,102,.55)}
+#card p{margin:0 0 22px;max-width:30ch;line-height:1.5;color:var(--dim)}
+button{font:inherit;font-size:1.15rem;font-weight:800;padding:12px 34px;border:0;border-radius:999px;background:var(--glow);color:#241a05;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.hide{display:none!important}
+#card{overflow-y:auto;justify-content:safe center}
+#opts{display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;justify-content:center}
+input,select{font:inherit;font-size:1rem;padding:10px 14px;border-radius:12px;border:1px solid #3a4c6e;background:#17263f;color:var(--ink)}
+#lb{list-style:none;margin:22px 0 4px;padding:0;width:min(320px,100%)}
+#lb li{display:flex;justify-content:space-between;padding:6px 4px;border-bottom:1px solid #2a3a5a}
+#lb li.me{color:var(--glow)}
+#card #lbn{font-size:.9rem;margin:6px 0 0}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="hud"><span>Light <b id="s">0</b></span><span>Best points <b id="b">0</b></span></div>
+<div id="card">
+  <h1 id="t">Firefly</h1>
+  <p id="m">Move your mouse, finger or arrow keys to guide the firefly. Collect orbs, and stay away from the shadows.</p>
+  <div id="opts"><input id="nick" maxlength="14" placeholder="Your name" aria-label="Your name"><select id="diff" aria-label="Difficulty"><option value="1">Easy ×1</option><option value="2" selected>Normal ×2</option><option value="3">Hard ×3</option><option value="5">Insane ×5</option></select></div>
+  <button id="go">Play</button>
+  <ol id="lb"></ol><p id="lbn">Loading leaderboard…</p>
+</div>
+<script>
+(function(){
+var cv=document.getElementById('c'),ctx=cv.getContext('2d');
+var sEl=document.getElementById('s'),bEl=document.getElementById('b');
+var card=document.getElementById('card'),tEl=document.getElementById('t'),mEl=document.getElementById('m'),goBtn=document.getElementById('go');
+var W=0,H=0,dpr=1,nickEl=document.getElementById('nick'),diffEl=document.getElementById('diff'),lbEl=document.getElementById('lb'),lbn=document.getElementById('lbn');
+function resize(){dpr=Math.min(window.devicePixelRatio||1,2);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);}
+window.addEventListener('resize',resize);resize();
+
+var best=0;
+try{best=parseInt(localStorage.getItem('firefly-best'),10)||0;}catch(e){}
+bEl.textContent=best;
+
+var stars=[];for(var i=0;i<70;i++)stars.push({x:Math.random(),y:Math.random(),r:Math.random()*1.3+.3,p:Math.random()*6});
+
+var p,orbs,shades,sparks,score,running=false,t0=0,spawnT=0,last=0,tx=0,ty=0,keys={},mult=2;
+
+function reset(){
+  p={x:W/2,y:H/2};tx=p.x;ty=p.y;orbs=[];shades=[];sparks=[];score=0;spawnT=0;
+  sEl.textContent=0;addOrb();addOrb();
+}
+function addOrb(){orbs.push({x:40+Math.random()*(W-80),y:80+Math.random()*(H-120),r:9,ph:Math.random()*6});}
+function addShade(){
+  var side=Math.floor(Math.random()*4),x,y;
+  if(side==0){x=-30;y=Math.random()*H}else if(side==1){x=W+30;y=Math.random()*H}
+  else if(side==2){x=Math.random()*W;y=-30}else{x=Math.random()*W;y=H+30}
+  shades.push({x:x,y:y,vx:0,vy:0,r:14+Math.random()*8,w:Math.random()*6});
+}
+function burst(x,y,n,col){for(var i=0;i<n;i++){var a=Math.random()*6.28,v=40+Math.random()*120;sparks.push({x:x,y:y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,c:col});}}
+
+function start(){mult=parseInt(diffEl.value,10)||2;saveNick();reset();running=true;t0=performance.now();card.classList.add('hide');}
+function end(){
+  running=false;
+  var pts=score*mult;
+  if(pts>best){best=pts;bEl.textContent=best;try{localStorage.setItem('firefly-best',String(best));}catch(e){}}
+  submit(pts);
+  tEl.textContent='Lights out';
+  mEl.textContent=score+' orb'+(score==1?'':'s')+' × '+mult+' = '+pts+' points. Best: '+best+'.';
+  goBtn.textContent='Play again';
+  card.classList.remove('hide');goBtn.focus();
+}
+var db=null,uid=null,rows=[];
+function saveNick(){try{localStorage.setItem('firefly-name',nickEl.value.trim().slice(0,14));}catch(e){}}
+try{nickEl.value=localStorage.getItem('firefly-name')||'';}catch(e){}
+function drawLb(){
+  lbEl.textContent='';
+  rows.forEach(function(r,i){var li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('b');a.textContent=(i+1)+'. '+r.name;b.textContent=r.best;li.appendChild(a);li.appendChild(b);if(r.id===uid)li.className='me';lbEl.appendChild(li);});
+  lbn.textContent=db?(rows.length?'':'No scores yet. Be the first.'):'The leaderboard is not available here.';
+}
+function submit(pts){
+  if(!db||!uid||pts<1)return;
+  var ref=db.doc('scores/'+uid),name=(nickEl.value.trim()||'Player').slice(0,14);
+  ref.get().then(function(s){
+    if(!s.exists||(s.data().best|0)<pts)return ref.set({name:name,best:pts,at:Date.now()});
+    if(s.data().name!==name)return ref.set({name:name,best:s.data().best,at:s.data().at});
+  }).catch(function(){lbn.textContent='Your score could not be saved. You may need Contributor access.';});
+}
+(async function(){
+  try{
+    var u=await claude.use('user'),d=await claude.use('db');
+    if(!u||!d){drawLb();return;}
+    uid=await u.id();db=d;
+    var to=setTimeout(function(){lbn.textContent='The leaderboard cannot be reached right now.';},10000);
+    db.collection('scores').orderBy('best','desc').limit(10).onSnapshot(function(s){
+      clearTimeout(to);
+      rows=s.docs.map(function(x){var v=x.data();return{id:x.id,name:String(v.name||'Player'),best:v.best|0};});
+      drawLb();
+    },function(){clearTimeout(to);lbn.textContent='The leaderboard is unavailable.';});
+  }catch(e){drawLb();}
+})();
+goBtn.addEventListener('click',start);
+
+function setTarget(e){var r=cv.getBoundingClientRect();tx=e.clientX-r.left;ty=e.clientY-r.top;}
+cv.addEventListener('pointermove',setTarget);
+cv.addEventListener('pointerdown',setTarget);
+window.addEventListener('keydown',function(e){
+  keys[e.key.toLowerCase()]=true;
+  if(e.key.indexOf('Arrow')==0)e.preventDefault();
+  if((e.key==='Enter'||e.key===' ')&&!running&&document.activeElement===document.body){start();}
+});
+window.addEventListener('keyup',function(e){keys[e.key.toLowerCase()]=false;});
+
+function update(dt,now){
+  var dx=0,dy=0;
+  if(keys.arrowleft||keys.a)dx--;if(keys.arrowright||keys.d)dx++;
+  if(keys.arrowup||keys.w)dy--;if(keys.arrowdown||keys.s)dy++;
+  if(dx||dy){tx=p.x+dx*140;ty=p.y+dy*140;}
+  p.x+=(tx-p.x)*Math.min(1,dt*6);p.y+=(ty-p.y)*Math.min(1,dt*6);
+  p.x=Math.max(8,Math.min(W-8,p.x));p.y=Math.max(8,Math.min(H-8,p.y));
+  if(Math.random()<.6)sparks.push({x:p.x,y:p.y,vx:(Math.random()-.5)*20,vy:(Math.random()-.5)*20,l:.7,c:'255,209,102'});
+
+  var secs=(now-t0)/1000;
+  spawnT-=dt;
+  var sm={1:.8,2:1,3:1.3,5:1.7}[mult]||1;
+  if(spawnT<=0){addShade();spawnT=Math.max(.45,(3.2-secs*.04)/sm);}
+  var speed=(55+Math.min(secs*1.6,90))*sm;
+
+  for(var i=shades.length-1;i>=0;i--){
+    var s=shades[i],ax=p.x-s.x,ay=p.y-s.y,d=Math.hypot(ax,ay)||1;
+    s.w+=dt*1.5;
+    s.vx+=((ax/d)*speed+Math.cos(s.w)*30-s.vx)*dt*1.2;
+    s.vy+=((ay/d)*speed+Math.sin(s.w)*30-s.vy)*dt*1.2;
+    s.x+=s.vx*dt;s.y+=s.vy*dt;
+    if(d<s.r+7){burst(p.x,p.y,40,'255,209,102');end();return;}
+  }
+  for(var j=orbs.length-1;j>=0;j--){
+    var o=orbs[j];
+    if(Math.hypot(o.x-p.x,o.y-p.y)<o.r+12){
+      orbs.splice(j,1);score++;sEl.textContent=score;
+      burst(o.x,o.y,24,'255,236,170');
+      for(var k=0;k<shades.length;k++){
+        var q=shades[k],qx=q.x-o.x,qy=q.y-o.y,qd=Math.hypot(qx,qy)||1;
+        if(qd<200){q.vx+=qx/qd*420;q.vy+=qy/qd*420;}
+      }
+      addOrb();if(score%5==0&&orbs.length<4)addOrb();
+    }
+  }
+}
+
+function draw(now){
+  ctx.clearRect(0,0,W,H);
+  var g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0f1b2d');g.addColorStop(1,'#1c2b4a');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  for(var i=0;i<stars.length;i++){var s=stars[i];ctx.globalAlpha=.35+.35*Math.sin(now/900+s.p);ctx.fillStyle='#f3ecd8';ctx.beginPath();ctx.arc(s.x*W,s.y*H,s.r,0,6.28);ctx.fill();}
+  ctx.globalAlpha=1;
+  for(var a=0;a<sparks.length;a++){var sp=sparks[a];ctx.fillStyle='rgba('+sp.c+','+Math.max(sp.l,0)+')';ctx.beginPath();ctx.arc(sp.x,sp.y,2.2*sp.l+.6,0,6.28);ctx.fill();}
+  if(!running&&!p)return;
+  if(!p)return;
+  for(var b=0;b<orbs.length;b++){
+    var o=orbs[b],pulse=1+.18*Math.sin(now/260+o.ph);
+    var rg=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,o.r*3.4*pulse);
+    rg.addColorStop(0,'rgba(255,236,170,.95)');rg.addColorStop(.35,'rgba(255,209,102,.35)');rg.addColorStop(1,'rgba(255,209,102,0)');
+    ctx.fillStyle=rg;ctx.beginPath();ctx.arc(o.x,o.y,o.r*3.4*pulse,0,6.28);ctx.fill();
+  }
+  for(var c=0;c<shades.length;c++){
+    var h=shades[c],hg=ctx.createRadialGradient(h.x,h.y,0,h.x,h.y,h.r*2);
+    hg.addColorStop(0,'rgba(10,6,26,1)');hg.addColorStop(.6,'rgba(52,32,102,.9)');hg.addColorStop(1,'rgba(108,74,182,0)');
+    ctx.fillStyle=hg;ctx.beginPath();ctx.arc(h.x,h.y,h.r*2,0,6.28);ctx.fill();
+  }
+  if(running){
+    var fg=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,34);
+    fg.addColorStop(0,'rgba(255,209,102,.9)');fg.addColorStop(1,'rgba(255,209,102,0)');
+    ctx.fillStyle=fg;ctx.beginPath();ctx.arc(p.x,p.y,34,0,6.28);ctx.fill();
+    ctx.fillStyle='#fff6d6';ctx.beginPath();ctx.arc(p.x,p.y,5,0,6.28);ctx.fill();
+  }
+}
+
+function frame(now){
+  var dt=Math.min((now-last)/1000||0,.05);last=now;
+  if(p){
+    for(var i=sparks.length-1;i>=0;i--){var s=sparks[i];s.x+=s.vx*dt;s.y+=s.vy*dt;s.l-=dt*1.4;if(s.l<=0)sparks.splice(i,1);}
+    if(running)update(dt,now);
+  }
+  draw(now);
+  requestAnimationFrame(frame);
+}
+p=null;reset();p=null;
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
